@@ -233,7 +233,7 @@ adsas-core/
 
 ```bash
 sudo apt install build-essential python3
-git clone https://github.com/barankoc/adsas-core.git && cd adsas-core
+git clone https://github.com/baran1515/adsas-core-swarm-comm.git && cd adsas-core-swarm-comm
 make            # build/adsas_node ve build/test_adsas
 make test       # birim testler
 ./scripts/run_demo.sh                 # İHA-4, t=12 s'de kaybolur
@@ -327,4 +327,4 @@ Bu proje bir **simülasyon çalışmasıdır**; gerçek RF donanımı ve uçuş 
 ---
 
 **Baran Koç** — İnternet ve Ağ Teknolojileri, Burdur Mehmet Akif Ersoy Üniversitesi
-[LinkedIn](https://linkedin.com/in/barankoc) · [GitHub](https://github.com/barankoc)
+[LinkedIn](https://www.linkedin.com/in/baran-ko%C3%A7-b55427205/) · [GitHub](https://github.com/baran1515)
