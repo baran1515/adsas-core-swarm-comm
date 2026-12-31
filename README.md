@@ -1,6 +1,6 @@
 # A.D.S.A.S. Core — Sürü İHA Dağıtık Haberleşme Mimarisi
 
-![CI](https://github.com/barankoc/adsas-core/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/baran1515/adsas-core-swarm-comm/actions/workflows/ci.yml/badge.svg)
 ![C11](https://img.shields.io/badge/C-C11-blue)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![ArduPilot SITL](https://img.shields.io/badge/ArduPilot-SITL-orange)
