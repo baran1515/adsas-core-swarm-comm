@@ -73,6 +73,28 @@ int adsas_plan_initial(adsas_plan_t *plan, const adsas_area_t *a, uint16_t alive
 int adsas_plan_reassign(adsas_plan_t *plan, const adsas_area_t *a, uint8_t failed_id,
                         uint16_t failed_done);
 
+/**
+ * Compute deterministic re-join parameters for a previously evicted node.
+ * Selects the alive node with the most remaining unfinished cells
+ * (`count[id] - done[id]`, tie-break lowest id) and transfers half of its
+ * remaining tail (at least 1 cell if remaining >= 2).
+ *
+ * @return 0 on success (outputs @p donor_id and @p take_count), -1 if invalid
+ *         or no donor has >= 2 unfinished cells.
+ */
+int adsas_plan_rejoin_select(const adsas_plan_t *plan, uint8_t join_id,
+                             const uint16_t done[ADSAS_MAX_NODES],
+                             uint8_t *donor_id, uint16_t *take_count);
+
+/**
+ * Apply a coordinator-announced re-join deterministically on every node.
+ * Transfers @p take_count trailing cells from @p donor_id to @p join_id,
+ * sets bit @p join_id in alive_mask, and increments epoch.
+ * @return number of transferred cells, or -1 on invalid input.
+ */
+int adsas_plan_rejoin_apply(adsas_plan_t *plan, uint8_t join_id,
+                            uint8_t donor_id, uint16_t take_count);
+
 /** FNV-1a hash over the plan contents (epoch, mask, routes). */
 uint32_t adsas_plan_hash(const adsas_plan_t *plan);
 

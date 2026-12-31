@@ -101,6 +101,27 @@ int adsas_task_sync_read(const uint8_t *in, size_t len, adsas_task_sync_t *ts)
     return 0;
 }
 
+size_t adsas_node_join_write(uint8_t *o, const adsas_node_join_t *nj)
+{
+    o[0] = nj->node_id;
+    o[1] = nj->donor_id;
+    put_u16(o + 2, nj->new_epoch);
+    put_u16(o + 4, nj->take_count);
+    put_u16(o + 6, nj->reserved);
+    return sizeof(adsas_node_join_t);
+}
+
+int adsas_node_join_read(const uint8_t *in, size_t len, adsas_node_join_t *nj)
+{
+    if (len != sizeof(adsas_node_join_t)) return -1;
+    nj->node_id    = in[0];
+    nj->donor_id   = in[1];
+    nj->new_epoch  = get_u16(in + 2);
+    nj->take_count = get_u16(in + 4);
+    nj->reserved   = get_u16(in + 6);
+    return 0;
+}
+
 /* ---- framing ------------------------------------------------------------ */
 size_t adsas_frame_build(uint8_t *out, size_t cap, uint8_t type, uint8_t src, uint8_t dst,
                          uint16_t seq, uint32_t t_ms, const uint8_t *payload, uint16_t len)

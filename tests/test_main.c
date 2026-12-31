@@ -162,6 +162,149 @@ static void test_coordinator(void)
     CHECK(adsas_coordinator((1u << 3) | (1u << 2)) == 2);
 }
 
+static void test_all_msg_roundtrips(void)
+{
+    adsas_node_down_t nd_a = { 4, ADSAS_DOWN_TIMEOUT, 2, 11, 123456u }, nd_b;
+    uint8_t buf[ADSAS_MAX_PAYLOAD];
+    CHECK(adsas_node_down_write(buf, &nd_a) == 10);
+    CHECK(adsas_node_down_read(buf, 10, &nd_b) == 0);
+    CHECK(memcmp(&nd_a, &nd_b, sizeof(nd_a)) == 0);
+    CHECK(adsas_node_down_read(buf, 9, &nd_b) != 0);
+
+    adsas_task_sync_t ts_a = { 5, 0x001Eu, 0xDEADBEEFu }, ts_b;
+    CHECK(adsas_task_sync_write(buf, &ts_a) == 8);
+    CHECK(adsas_task_sync_read(buf, 8, &ts_b) == 0);
+    CHECK(memcmp(&ts_a, &ts_b, sizeof(ts_a)) == 0);
+    CHECK(adsas_task_sync_read(buf, 7, &ts_b) != 0);
+
+    adsas_node_join_t nj_a = { 4, 2, 6, 5, 0 }, nj_b;
+    CHECK(adsas_node_join_write(buf, &nj_a) == 8);
+    CHECK(adsas_node_join_read(buf, 8, &nj_b) == 0);
+    CHECK(memcmp(&nj_a, &nj_b, sizeof(nj_a)) == 0);
+    CHECK(adsas_node_join_read(buf, 6, &nj_b) != 0);
+
+    /* frame build boundary checks */
+    uint8_t fr[ADSAS_FRAME_MAX];
+    CHECK(adsas_frame_build(fr, 10, ADSAS_MSG_HEARTBEAT, 1, ADSAS_BROADCAST, 1, 0, buf, 17) == 0);
+    CHECK(adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_HEARTBEAT, 1, ADSAS_BROADCAST, 1, 0, buf, ADSAS_MAX_PAYLOAD + 1u) == 0);
+    CHECK(adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_NODE_JOIN, 1, ADSAS_BROADCAST, 9, 42, buf, 8) == 22);
+    CHECK(adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_NODE_DOWN, 1, ADSAS_BROADCAST, 9, 42, buf, 10) == 24);
+    CHECK(adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_TASK_SYNC, 1, ADSAS_BROADCAST, 9, 42, buf, 8) == 22);
+}
+
+static uint32_t xorshift32(uint32_t *s)
+{
+    uint32_t x = *s;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *s = x;
+    return x;
+}
+
+static void test_parser_fuzz_and_burst(void)
+{
+    adsas_parser_t p;
+    adsas_frame_t f;
+    adsas_parser_init(&p);
+
+    uint32_t rng = 0xC0FFEE15u;
+    int recovered = 0;
+    const int expected_good = 40;
+    uint8_t fr[ADSAS_FRAME_MAX];
+
+    for (int i = 0; i < expected_good; ++i) {
+        /* 50..250 pseudo-random noise bytes before every valid frame */
+        const uint32_t noise_len = 50u + (xorshift32(&rng) % 200u);
+        for (uint32_t j = 0; j < noise_len; ++j) {
+            const uint8_t b = (uint8_t)(xorshift32(&rng) & 0xFFu);
+            if (adsas_parser_push(&p, b, &f)) {
+                /* a random byte stream should virtually never match 0xAD + ver + len<=64 + CRC16 */
+                CHECK(f.hdr.magic == ADSAS_MAGIC && adsas_msg_ver(&f.hdr) == ADSAS_VERSION);
+            }
+        }
+        /* inject a corrupted frame halfway through */
+        if (i % 4 == 0) {
+            const size_t bl = make_hb_frame(fr, (uint16_t)(900 + i));
+            fr[bl - 1] ^= 0x55u;
+            for (size_t k = 0; k < bl; ++k) (void)adsas_parser_push(&p, fr[k], &f);
+        }
+        /* inject valid frame (rotate through all 4 message types) */
+        size_t fl = 0;
+        if (i % 4 == 0) {
+            fl = make_hb_frame(fr, (uint16_t)i);
+        } else if (i % 4 == 1) {
+            adsas_node_down_t nd = { 4, ADSAS_DOWN_TIMEOUT, (uint16_t)i, 3, (uint32_t)(i * 100) };
+            uint8_t pl[10]; adsas_node_down_write(pl, &nd);
+            fl = adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_NODE_DOWN, 1, ADSAS_BROADCAST, (uint16_t)i, 100, pl, 10);
+        } else if (i % 4 == 2) {
+            adsas_task_sync_t ts = { (uint16_t)i, 0x000Eu, 0x12345678u + (uint32_t)i };
+            uint8_t pl[8]; adsas_task_sync_write(pl, &ts);
+            fl = adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_TASK_SYNC, 1, ADSAS_BROADCAST, (uint16_t)i, 200, pl, 8);
+        } else {
+            adsas_node_join_t nj = { 4, 2, (uint16_t)i, 4, 0 };
+            uint8_t pl[8]; adsas_node_join_write(pl, &nj);
+            fl = adsas_frame_build(fr, sizeof(fr), ADSAS_MSG_NODE_JOIN, 1, ADSAS_BROADCAST, (uint16_t)i, 300, pl, 8);
+        }
+        for (size_t k = 0; k < fl; ++k) {
+            if (adsas_parser_push(&p, fr[k], &f) && f.hdr.seq == (uint16_t)i) recovered++;
+        }
+    }
+    CHECK(recovered == expected_good);
+    CHECK(p.frames_ok >= (uint32_t)expected_good);
+    CHECK(p.crc_errors >= 1u);
+    CHECK(p.bytes_dropped > 1000u);
+}
+
+static void test_rejoin_and_handover(void)
+{
+    const adsas_area_t a = { 8, 8, 200, 0, 0 };
+    adsas_plan_t pl, pl2;
+    const uint16_t mask = (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4);
+    CHECK(adsas_plan_initial(&pl, &a, mask) == 0);
+    CHECK(adsas_coordinator(pl.alive_mask) == 1);
+
+    /* N1 fails -> coordinator must become N2 */
+    CHECK(adsas_plan_reassign(&pl, &a, 1, 4) == 12);
+    CHECK(adsas_coordinator(pl.alive_mask) == 2);
+    CHECK(coverage_ok(&pl, 64));
+
+    /* N4 also fails -> N2 and N3 cover remaining cells */
+    CHECK(adsas_plan_reassign(&pl, &a, 4, 6) == 10);
+    CHECK(coverage_ok(&pl, 64));
+    pl2 = pl;
+
+    /* N4 recovers and re-joins with deterministic donor selection */
+    uint16_t done[ADSAS_MAX_NODES] = { 0 };
+    done[2] = 4;
+    done[3] = 4;
+    uint8_t donor = 0;
+    uint16_t take = 0;
+    CHECK(adsas_plan_rejoin_select(&pl, 4, done, &donor, &take) == 0);
+    CHECK(donor == 2 || donor == 3);
+    CHECK(take >= 1);
+
+    CHECK(adsas_plan_rejoin_apply(&pl, 4, donor, take) == (int)take);
+    CHECK(adsas_plan_rejoin_apply(&pl2, 4, donor, take) == (int)take);
+    CHECK(adsas_plan_hash(&pl) == adsas_plan_hash(&pl2));
+    CHECK(pl.alive_mask & (1u << 4));
+    CHECK(coverage_ok(&pl, 64));
+
+    /* invalid: double-join and zero take_count rejected */
+    CHECK(adsas_plan_rejoin_apply(&pl, 4, donor, 1) == -1);
+    CHECK(adsas_plan_rejoin_apply(&pl, 1, donor, 0) == -1);
+
+    /* non-divisible grid & max capacity boundary */
+    const adsas_area_t odd_a = { 7, 5, 150, 0, 0 };
+    CHECK(adsas_plan_initial(&pl, &odd_a, (1u << 1) | (1u << 2) | (1u << 3)) == 0);
+    CHECK(coverage_ok(&pl, 35));
+    const adsas_area_t max_a = { 16, 16, 100, 0, 0 };
+    CHECK(adsas_plan_initial(&pl, &max_a, mask) == 0);
+    CHECK(coverage_ok(&pl, 256));
+    const adsas_area_t too_big = { 17, 16, 100, 0, 0 };
+    CHECK(adsas_plan_initial(&pl, &too_big, mask) == -1);
+}
+
 int main(void)
 {
     test_crc();
@@ -172,6 +315,9 @@ int main(void)
     test_cell_center_serpentine();
     test_reassign();
     test_coordinator();
+    test_all_msg_roundtrips();
+    test_parser_fuzz_and_burst();
+    test_rejoin_and_handover();
     printf("%d checks, %d failed\n", g_run, g_fail);
     return g_fail ? 1 : 0;
 }

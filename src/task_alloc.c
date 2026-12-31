@@ -110,6 +110,50 @@ int adsas_plan_reassign(adsas_plan_t *plan, const adsas_area_t *a, uint8_t faile
     return (int)n_orphans;
 }
 
+int adsas_plan_rejoin_select(const adsas_plan_t *plan, uint8_t join_id,
+                             const uint16_t done[ADSAS_MAX_NODES],
+                             uint8_t *donor_id, uint16_t *take_count)
+{
+    if (!plan || !done || !donor_id || !take_count) return -1;
+    if (join_id >= ADSAS_MAX_NODES || (plan->alive_mask & (1u << join_id))) return -1;
+
+    int best_donor = -1;
+    uint16_t best_rem = 0;
+    for (unsigned id = 0; id < ADSAS_MAX_NODES; ++id) {
+        if (!(plan->alive_mask & (1u << id))) continue;
+        const uint16_t d = done[id] < plan->count[id] ? done[id] : plan->count[id];
+        const uint16_t rem = (uint16_t)(plan->count[id] - d);
+        if (rem >= 2u && (best_donor < 0 || rem > best_rem)) {
+            best_donor = (int)id;
+            best_rem = rem;
+        }
+    }
+    if (best_donor < 0) return -1;
+
+    *donor_id = (uint8_t)best_donor;
+    *take_count = (uint16_t)(best_rem / 2u);
+    return 0;
+}
+
+int adsas_plan_rejoin_apply(adsas_plan_t *plan, uint8_t join_id,
+                            uint8_t donor_id, uint16_t take_count)
+{
+    if (!plan || join_id >= ADSAS_MAX_NODES || donor_id >= ADSAS_MAX_NODES) return -1;
+    if (join_id == donor_id || take_count == 0) return -1;
+    if (plan->alive_mask & (1u << join_id)) return -1;
+    if (!(plan->alive_mask & (1u << donor_id))) return -1;
+    if (take_count > plan->count[donor_id]) return -1;
+    if ((uint32_t)plan->count[join_id] + take_count > ADSAS_MAX_CELLS) return -1;
+
+    const uint16_t donor_new_count = (uint16_t)(plan->count[donor_id] - take_count);
+    for (uint16_t i = 0; i < take_count; ++i)
+        plan->route[join_id][plan->count[join_id]++] = plan->route[donor_id][donor_new_count + i];
+    plan->count[donor_id] = donor_new_count;
+    plan->alive_mask |= (uint16_t)(1u << join_id);
+    plan->epoch++;
+    return (int)take_count;
+}
+
 uint32_t adsas_plan_hash(const adsas_plan_t *plan)
 {
     uint32_t h = 2166136261u;

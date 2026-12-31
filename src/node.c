@@ -195,6 +195,17 @@ static void apply_node_down(node_t *n, uint8_t failed, uint16_t failed_done)
         n->state = ADSAS_STATE_MISSION; /* got new work after finishing */
 }
 
+static void apply_node_join(node_t *n, uint8_t join_id, uint8_t donor_id, uint16_t take_count)
+{
+    const int moved = adsas_plan_rejoin_apply(&n->plan, join_id, donor_id, take_count);
+    if (moved < 0) return;
+    n->suspect_mask &= (uint16_t)~(1u << join_id);
+    logf_(n, "NODE %u REJOIN <- %d cells from N%u, alive=0x%04x, my route %u/%u",
+          join_id, moved, donor_id, n->plan.alive_mask, n->done, n->plan.count[n->id]);
+    if (n->state == ADSAS_STATE_IDLE && n->done < n->plan.count[n->id])
+        n->state = ADSAS_STATE_MISSION;
+}
+
 static void handle_frame(node_t *n, const adsas_frame_t *f)
 {
     const uint8_t src = f->hdr.src;
@@ -212,8 +223,29 @@ static void handle_frame(node_t *n, const adsas_frame_t *f)
             n->suspect_mask &= (uint16_t)~(1u << src);
             logf_(n, "node %u heard again, suspicion cleared", src);
         }
-        if (!(n->plan.alive_mask & (1u << src)))
-            logf_(n, "node %u was removed from plan; re-join is future work", src);
+        if (!(n->plan.alive_mask & (1u << src))) {
+            const int coord = adsas_coordinator((uint16_t)(n->plan.alive_mask & ~n->suspect_mask));
+            if (coord == n->id && !is_jammed(n)) {
+                uint16_t done_arr[ADSAS_MAX_NODES];
+                memset(done_arr, 0, sizeof(done_arr));
+                for (unsigned id = 1; id <= n->n_nodes; ++id)
+                    done_arr[id] = (id == n->id) ? n->done : (n->peers[id].seen ? n->peers[id].hb.cells_done : 0);
+                uint8_t donor = 0;
+                uint16_t take = 0;
+                if (adsas_plan_rejoin_select(&n->plan, src, done_arr, &donor, &take) == 0) {
+                    adsas_node_join_t nj = {
+                        .node_id = src, .donor_id = donor,
+                        .new_epoch = (uint16_t)(n->plan.epoch + 1u),
+                        .take_count = take, .reserved = 0
+                    };
+                    uint8_t jbuf[sizeof(nj)];
+                    send_all_peers(n, ADSAS_MSG_NODE_JOIN, jbuf, (uint16_t)adsas_node_join_write(jbuf, &nj));
+                    logf_(n, "I am coordinator: re-admitting node %u (%u cells from N%u)", src, take, donor);
+                    apply_node_join(n, src, donor, take);
+                    publish_sync(n);
+                }
+            }
+        }
         /* A peer persistently on a newer epoch means we missed NODE_DOWN
          * messages (e.g. we were jammed and the swarm removed us). */
         if (hb.epoch > n->plan.epoch && n->state != ADSAS_STATE_RTL) {
@@ -248,6 +280,21 @@ static void handle_frame(node_t *n, const adsas_frame_t *f)
             const uint32_t mine = adsas_plan_hash(&n->plan);
             logf_(n, "plan sync from N%u: %s (hash %08x)", src,
                   mine == ts.plan_hash ? "CONSISTENT" : "MISMATCH", ts.plan_hash);
+        }
+        break;
+    }
+    case ADSAS_MSG_NODE_JOIN: {
+        adsas_node_join_t nj;
+        if (adsas_node_join_read(f->payload, f->hdr.len, &nj) != 0) return;
+        if (nj.new_epoch == (uint16_t)(n->plan.epoch + 1u)) {
+            apply_node_join(n, nj.node_id, nj.donor_id, nj.take_count);
+            if (nj.node_id == n->id && n->state == ADSAS_STATE_RTL && n->done < n->plan.count[n->id]) {
+                n->state = ADSAS_STATE_MISSION;
+                n->epoch_ahead_since = 0;
+                logf_(n, "re-admitted to swarm -> resuming MISSION");
+            }
+        } else if (nj.new_epoch > n->plan.epoch) {
+            logf_(n, "EPOCH GAP on JOIN (have %u, got %u) - plan resync needed", n->plan.epoch, nj.new_epoch);
         }
         break;
     }

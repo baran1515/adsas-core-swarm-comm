@@ -38,7 +38,8 @@ extern "C" {
 typedef enum {
     ADSAS_MSG_HEARTBEAT = 1, /**< periodic state + position, every node      */
     ADSAS_MSG_NODE_DOWN = 2, /**< coordinator announces a failed node         */
-    ADSAS_MSG_TASK_SYNC = 3  /**< coordinator publishes plan hash for checks  */
+    ADSAS_MSG_TASK_SYNC = 3, /**< coordinator publishes plan hash for checks  */
+    ADSAS_MSG_NODE_JOIN = 4  /**< coordinator re-admits a recovered node      */
 } adsas_msg_type_t;
 
 typedef enum {
@@ -88,12 +89,21 @@ typedef struct {
     uint16_t alive_mask;
     uint32_t plan_hash;
 } adsas_task_sync_t;
+
+typedef struct {
+    uint8_t  node_id;    /**< previously evicted node returning to swarm   */
+    uint8_t  donor_id;   /**< active node donating trailing cells          */
+    uint16_t new_epoch;  /**< epoch after applying the re-join             */
+    uint16_t take_count; /**< number of trailing cells transferred         */
+    uint16_t reserved;   /**< reserved for future flags (must be 0)        */
+} adsas_node_join_t;
 #pragma pack(pop)
 
 _Static_assert(sizeof(adsas_header_t) == ADSAS_HEADER_SIZE, "header must be 12 bytes");
 _Static_assert(sizeof(adsas_heartbeat_t) == 17, "heartbeat must be 17 bytes");
 _Static_assert(sizeof(adsas_node_down_t) == 10, "node_down must be 10 bytes");
 _Static_assert(sizeof(adsas_task_sync_t) == 8, "task_sync must be 8 bytes");
+_Static_assert(sizeof(adsas_node_join_t) == 8, "node_join must be 8 bytes");
 
 /** Decoded frame (header + raw payload bytes). */
 typedef struct {
@@ -115,6 +125,8 @@ size_t adsas_node_down_write(uint8_t *out, const adsas_node_down_t *nd);
 int    adsas_node_down_read(const uint8_t *in, size_t len, adsas_node_down_t *nd);
 size_t adsas_task_sync_write(uint8_t *out, const adsas_task_sync_t *ts);
 int    adsas_task_sync_read(const uint8_t *in, size_t len, adsas_task_sync_t *ts);
+size_t adsas_node_join_write(uint8_t *out, const adsas_node_join_t *nj);
+int    adsas_node_join_read(const uint8_t *in, size_t len, adsas_node_join_t *nj);
 
 /* ---- framing ------------------------------------------------------------ */
 /**
