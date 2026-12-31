@@ -297,6 +297,11 @@ pip install pymavlink && ./sim/run_sitl_demo.sh
 | `test_cell_center_serpentine` | boustrophedon satır yönü |
 | `test_reassign` | kapsama korunur, rota başları değişmez, determinizm (hash), ardışık 2 arıza |
 | `test_coordinator` | en küçük canlı ID |
+| `test_all_msg_roundtrips` | `NODE_DOWN`, `TASK_SYNC`, `NODE_JOIN` serileştirme & sınır testleri |
+| `test_parser_fuzz_and_burst` | gürültü ve bozuk CRC arasında 40 geçerli çerçevenin kurtarılması |
+| `test_rejoin_and_handover` | koordinatör el değiştirme, deterministik `NODE_JOIN` geri katılma, `16×16` kapasite sınırı |
+
+Ek araçlar: `include/adsas/transport.h` (link katmanı vtable arayüzü) ve `tools/benchmark_swarm.py` (`N=2..15` tam-mesh bant genişliği ölçeklemesi).
 
 CI (GitHub Actions) her push'ta derler, testleri çalıştırır ve düğüm kaybı demosunu koşup
 `NODE 4 DOWN` ve `CONSISTENT` çıktılarını doğrular.
@@ -319,7 +324,7 @@ Bu proje bir **simülasyon çalışmasıdır**; gerçek RF donanımı ve uçuş 
   yayın tabanlı UDP benzeri bir katman + uygulama seviyesinde yeniden iletim daha uygun olur.
 * **Ağ bölünmesi:** Sürü iki gruba ayrılırsa her grup kendi koordinatörünü seçer; tekrar birleşmede plan
   uzlaştırması henüz yok (`EPOCH GAP` loglanır).
-* **Yeniden katılım:** Sürüden çıkarılan bir İHA'nın tekrar görev alması desteklenmiyor (RTL'ye gider).
+* **Yeniden katılım (`NODE_JOIN`):** Temel geri katılma akışı eklendi (koordinatör en çok kalan iş yüküne sahip düğümün son hücrelerinin yarısını deterministik olarak devreder). Eski `epoch`’ta kalmış düğüm için tam plan snapshot resync sonraki adımdır.
 * **Güvenlik:** Mesajlar kimlik doğrulamasız; sonraki adım HMAC/AES-GCM ile mesaj doğrulama.
 * **GPS kesintisi:** Konum kaynağı şu an GPS/SITL; GPS-siz durumda görsel/ataletsel odometri entegrasyonu
   planlanıyor.
